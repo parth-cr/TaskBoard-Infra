@@ -1,0 +1,8 @@
+# AWS only. ./dev passes ansible_aws_ssm_bucket_name, app_registry, app_db_host and
+# app_db_secret_arn from the Terraform outputs.
+ansible_connection: amazon.aws.aws_ssm
+ansible_aws_ssm_region: "{{ lookup('env', 'AWS_REGION') }}"
+# Read from Secrets Manager at run time; the password is not stored in the project
+app_db_password: "{{ (lookup('amazon.aws.secretsmanager_secret', app_db_secret_arn, region=lookup('env', 'AWS_REGION')) | from_json).password }}"
+app_db_tls: true
+docker_ecr_registry: "{{ app_registry }}"

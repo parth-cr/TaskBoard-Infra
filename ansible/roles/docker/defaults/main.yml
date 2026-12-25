@@ -1,0 +1,4 @@
+# Plain-HTTP registries to trust. Only the local lab sets this.
+docker_insecure_registries: []
+# ECR registry host. When set, Docker logs in with the server's IAM role.
+docker_ecr_registry: ""

@@ -1,0 +1,54 @@
+- name: Check the required settings
+  ansible.builtin.assert:
+    that:
+      - app_image_tag is defined
+      - app_image_tag is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*$')
+      - app_registry is defined
+      - app_db_host is defined
+    fail_msg: "Pass the version to deploy, for example -e app_image_tag=git-abc1234"
+
+- name: Create the app folder
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Install the reverse proxy config
+  ansible.builtin.template:
+    src: proxy.conf.j2
+    dest: "{{ app_dir }}/proxy.conf"
+    mode: "0644"
+  register: app_proxy
+
+- name: Download the RDS certificate bundle
+  ansible.builtin.get_url:
+    url: "{{ app_rds_ca_url }}"
+    dest: "{{ app_dir }}/rds-ca.pem"
+    mode: "0644"
+  when: app_db_tls
+
+- name: Look up the version that is running now
+  ansible.builtin.slurp:
+    src: "{{ app_dir }}/deployed_tag"
+  register: app_previous
+  failed_when: false
+
+- name: Deploy, and go back to the previous version if it is unhealthy
+  block:
+    - name: Deploy {{ app_image_tag }}
+      ansible.builtin.include_tasks: release.yml
+      vars:
+        app_release_tag: "{{ app_image_tag }}"
+  rescue:
+    - name: Roll back to the previous version
+      ansible.builtin.include_tasks: release.yml
+      vars:
+        app_release_tag: "{{ app_previous.content | b64decode | trim }}"
+      when: app_previous.content is defined
+
+    - name: Report the failed deployment
+      ansible.builtin.fail:
+        msg: >-
+          {{ app_image_tag }} failed on {{ inventory_hostname }}.
+          {{ 'Rolled back to ' ~ (app_previous.content | b64decode | trim)
+             if app_previous.content is defined else 'There was no earlier version to return to.' }}

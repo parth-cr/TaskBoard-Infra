@@ -1,0 +1,36 @@
+# Managed by Ansible. Changes made here are overwritten.
+name: taskboard
+
+services:
+  backend:
+    image: {{ app_registry }}/taskboard-backend:{{ app_release_tag }}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        format: raw
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+{% if app_db_tls %}
+    volumes:
+      - ./rds-ca.pem:/etc/ssl/rds-ca.pem:ro
+{% endif %}
+
+  frontend:
+    image: {{ app_registry }}/taskboard-frontend:{{ app_release_tag }}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+
+  proxy:
+    image: nginx:1.30.9-alpine
+    restart: unless-stopped
+    ports: ["80:80"]
+    volumes:
+      - ./proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend: { condition: service_healthy }
+      frontend: { condition: service_healthy }
+    mem_limit: 64m

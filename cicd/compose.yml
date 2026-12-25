@@ -1,0 +1,43 @@
+# Jenkins + SonarQube. Started by ./dev cicd-up, which writes cicd/.env first.
+name: taskboard-cicd
+
+services:
+  sonarqube:
+    image: sonarqube:26.12.0.136340-community
+    container_name: taskboard-sonarqube
+    restart: unless-stopped
+    environment:
+      # Lab only: skips a kernel setting that would need sudo
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    ports: ["127.0.0.1:9000:9000"]
+    volumes:
+      - sonar-data:/opt/sonarqube/data
+      - sonar-extensions:/opt/sonarqube/extensions
+    networks: [cicd]
+
+  jenkins:
+    build: ./jenkins
+    image: taskboard-jenkins
+    container_name: taskboard-jenkins
+    restart: unless-stopped
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?run ./dev cicd-up}
+      SONAR_TOKEN: ${SONAR_TOKEN:?run ./dev cicd-up}
+    # Lets Jenkins start build containers. Docker access equals root on the host: lab only.
+    group_add: ["${DOCKER_GID:?run ./dev cicd-up}"]
+    ports: ["127.0.0.1:8081:8080"]
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ..:/src/project-2:ro
+      - ${APP_SRC:?run ./dev cicd-up}:/src/project-1:ro
+    networks: [cicd]
+
+volumes:
+  sonar-data:
+  sonar-extensions:
+  jenkins-home:
+
+networks:
+  cicd:
+    name: taskboard-cicd

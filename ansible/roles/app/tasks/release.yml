@@ -1,0 +1,48 @@
+- name: Write the settings file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ app_dir }}/.env"
+    mode: "0600"
+  no_log: true
+
+- name: Write the Compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ app_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Start the containers and wait until they are healthy
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    files: [compose.yml]
+    remove_orphans: true
+    wait: true
+    wait_timeout: 90
+
+# The proxy config is a mounted file, so Compose does not notice when it changes
+- name: Reload the proxy after a config change
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    files: [compose.yml]
+    services: [proxy]
+    state: restarted
+  when: app_proxy is changed # noqa: no-handler
+
+- name: Check that the new version answers
+  ansible.builtin.uri:
+    url: http://127.0.0.1/api/version
+    return_content: true
+  register: app_version
+  until: app_version.status == 200 and app_version.json.version == app_release_tag
+  retries: 10
+  delay: 2
+
+- name: Check that it can reach the database
+  ansible.builtin.uri:
+    url: http://127.0.0.1/api/health
+
+- name: Record the deployed version
+  ansible.builtin.copy:
+    dest: "{{ app_dir }}/deployed_tag"
+    content: "{{ app_release_tag }}\n"
+    mode: "0644"

@@ -1,0 +1,55 @@
+- name: Install base packages
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, fail2ban, python3-debian, ufw, unattended-upgrades]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Create the deploy user
+  ansible.builtin.user:
+    name: "{{ common_deploy_user }}"
+    shell: /bin/bash
+    password_lock: true
+
+- name: Harden SSH
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-hardening.conf
+    mode: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+      MaxAuthTries 3
+  notify: Restart ssh
+
+- name: Protect SSH with fail2ban
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/sshd.local
+    mode: "0644"
+    content: |
+      [sshd]
+      enabled = true
+      backend = systemd
+      maxretry = 5
+      bantime = 1h
+  notify: Restart fail2ban
+
+- name: Allow SSH and HTTP through the firewall
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: ["22", "80"]
+
+- name: Block all other incoming traffic
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming
+
+- name: Keep fail2ban running
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    state: started
+    enabled: true

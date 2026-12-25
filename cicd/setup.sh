@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Starts SonarQube, replaces its default password, creates a scan token, then starts Jenkins.
+# Safe to run again: existing passwords and tokens in cicd/.env are kept.
+set -euo pipefail
+cd "$(dirname "$0")"
+APP_SRC=$1 DOCKER_GID=$2
+SONAR=http://localhost:9000
+
+secret() { echo "Aa1!$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)"; }
+
+touch .env && chmod 600 .env
+SONAR_TOKEN= SONAR_ADMIN_PASSWORD= JENKINS_ADMIN_PASSWORD=
+# shellcheck disable=SC1091
+. ./.env
+JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-$(secret)}
+save() {
+  printf "%s='%s'\n" JENKINS_ADMIN_PASSWORD "$JENKINS_ADMIN_PASSWORD" SONAR_ADMIN_PASSWORD "$SONAR_ADMIN_PASSWORD" \
+    SONAR_TOKEN "$SONAR_TOKEN" DOCKER_GID "$DOCKER_GID" APP_SRC "$APP_SRC" > .env
+}
+export JENKINS_ADMIN_PASSWORD DOCKER_GID APP_SRC SONAR_TOKEN=${SONAR_TOKEN:-pending}
+
+echo ">>> Starting SonarQube (the first start takes a minute or two)"
+docker compose up -d sonarqube
+for _ in $(seq 90); do
+  curl -fsS "$SONAR/api/system/status" 2>/dev/null | grep -q '"status":"UP"' && break
+  sleep 2
+done
+curl -fsS "$SONAR/api/system/status" | grep -q '"status":"UP"' || { echo "SonarQube did not start: docker logs taskboard-sonarqube" >&2; exit 1; }
+
+if [ -z "$SONAR_ADMIN_PASSWORD" ]; then
+  new=$(secret)
+  curl -fsS -u admin:admin -X POST "$SONAR/api/users/change_password" \
+    --data-urlencode login=admin --data-urlencode previousPassword=admin --data-urlencode "password=$new"
+  SONAR_ADMIN_PASSWORD=$new
+  SONAR_TOKEN=; save
+fi
+if [ -z "$SONAR_TOKEN" ] || [ "$SONAR_TOKEN" = pending ]; then
+  SONAR_TOKEN=$(curl -fsS -u "admin:$SONAR_ADMIN_PASSWORD" -X POST "$SONAR/api/user_tokens/generate" \
+    --data-urlencode "name=jenkins-$(date +%s)" --data-urlencode type=GLOBAL_ANALYSIS_TOKEN \
+    | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  [ -n "$SONAR_TOKEN" ] || { echo "Could not create a SonarQube token" >&2; exit 1; }
+fi
+save
+export SONAR_TOKEN
+
+echo ">>> Starting Jenkins"
+docker compose up -d --build jenkins
+for _ in $(seq 60); do
+  curl -fsS -o /dev/null http://localhost:8081/login 2>/dev/null && break
+  sleep 2
+done
+curl -fsS -o /dev/null http://localhost:8081/login || { echo "Jenkins did not start: docker logs taskboard-jenkins" >&2; exit 1; }
+cat <<M
+
+Jenkins:   http://localhost:8081   user: admin
+SonarQube: http://localhost:9000   user: admin
+Passwords: cicd/.env (JENKINS_ADMIN_PASSWORD, SONAR_ADMIN_PASSWORD)
+Next: open the "taskboard" job in Jenkins and click Build Now (later runs offer Build with Parameters).
+M

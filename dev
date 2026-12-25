@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# One entry point for the project. Needs only Docker. Run inside WSL: ./dev help
+set -euo pipefail
+cd "$(dirname "$0")"
+
+APP_SRC=${APP_SRC:-$(realpath -m ../project-1-docker-cicd)}
+AWS_REGION=${AWS_REGION:-ap-south-1}
+REGISTRY=localhost:5001
+SOCK_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null) || { echo "Docker is not running." >&2; exit 1; }
+
+say() { printf '\n\033[1m>>> %s\033[0m\n' "$*"; }
+die() { echo "$*" >&2; exit 1; }
+
+# Run a command in the toolbox image
+tools() {
+  local extra=()
+  if [ -d "$HOME/.aws" ]; then
+    extra+=(-v "$HOME/.aws:/aws:ro" -e AWS_CONFIG_FILE=/aws/config -e AWS_SHARED_CREDENTIALS_FILE=/aws/credentials)
+  fi
+  [ -t 0 ] && [ -t 1 ] && extra+=(-it)
+  docker run --rm -u "$(id -u):$(id -g)" --group-add "$SOCK_GID" \
+    -v "$PWD:/work" -v taskboard-tools-cache:/cache -v /var/run/docker.sock:/var/run/docker.sock \
+    -e TF_DATA_DIR -e TASKBOARD_ENV -e AWS_PROFILE -e AWS_REGION="$AWS_REGION" \
+    "${extra[@]}" taskboard-tools "$@"
+}
+
+tf() { # tf <folder under terraform/> <terraform args...>
+  local dir=$1; shift
+  TF_DATA_DIR=/cache/tfdata/$dir tools terraform "-chdir=terraform/$dir" "$@"
+}
+
+play() { tools ansible-playbook "$@"; }
+
+need_tools() { docker image inspect taskboard-tools >/dev/null 2>&1 || cmd_tools; }
+
+cmd_tools() { say "Building the toolbox image"; docker build -q -t taskboard-tools tools; }
+
+cmd_up() {
+  need_tools
+  say "Creating the local servers, database, registry and load balancer"
+  tf envs/local init -input=false >/dev/null
+  tf envs/local apply -input=false -auto-approve
+}
+
+build_images() { # build_images <registry> <tag>
+  for s in backend frontend; do
+    docker build -q --no-cache-filter runtime -f "app/$s.Dockerfile" -t "$1/taskboard-$s:$2" "$APP_SRC/$s"
+    docker push -q "$1/taskboard-$s:$2"
+  done
+}
+
+cmd_deploy() {
+  local tag=${1:-}
+  need_tools
+  [ -f ansible/inventory/local.generated.yml ] || die "There are no local servers yet. Run ./dev up first."
+  if [ -z "$tag" ]; then
+    tag=dev-$(date +%Y%m%d-%H%M%S)
+    say "Building $tag from $APP_SRC"
+    build_images "$REGISTRY" "$tag"
+  fi
+  say "Deploying $tag with Ansible"
+  play -i ansible/inventory/local.generated.yml ansible/site.yml -e "app_image_tag=$tag"
+  echo; echo "Open http://localhost:8088"
+}
+
+check_format() { tools terraform fmt -check -diff -recursive terraform; }
+check_lint() { tools tflint --chdir=terraform --config=/work/terraform/.tflint.hcl --recursive; }
+check_security() { tools trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 --skip-dirs terraform/envs/local .; }
+check_ansible() { tools ansible-lint --offline ansible/site.yml; }
+check_terraform() {
+  # One at a time: the inits share a provider cache that is not safe for parallel use
+  local d
+  for d in bootstrap envs/local envs/dev envs/prod modules/stack; do
+    echo "$d"
+    tf "$d" init -backend=false -input=false >/dev/null || return 1
+    tf "$d" validate || return 1
+  done
+  tf modules/stack test
+}
+
+# The checks are independent, so they run in parallel; each prints its log when done
+cmd_check() {
+  need_tools
+  local logs failed=0 n; logs=$(mktemp -d)
+  local -A pid
+  for n in format lint security ansible terraform; do
+    "check_$n" >"$logs/$n" 2>&1 </dev/null & pid[$n]=$!
+  done
+  for n in format lint security ansible terraform; do
+    if wait "${pid[$n]}"; then say "$n: passed"; else say "$n: FAILED"; failed=1; fi
+    cat "$logs/$n"
+  done
+  rm -r "$logs"
+  return $failed
+}
+
+cmd_cicd_up() {
+  need_tools
+  bash cicd/setup.sh "$APP_SRC" "$SOCK_GID"
+}
+
+cmd_cicd_down() { docker compose -f cicd/compose.yml --env-file cicd/.env down "$@"; }
+
+cmd_down() {
+  say "Removing the local servers, database and registry (including their data)"
+  tf envs/local destroy -input=false -auto-approve
+}
+
+# --- AWS (optional, costs money) ---
+aws_env() { case ${1:-} in dev|prod) ;; *) die "Say which environment: dev or prod";; esac; }
+
+cmd_aws_plan()    { aws_env "${1:-}"; need_tools; tf "envs/$1" init -input=false -backend-config=backend.hcl; tf "envs/$1" plan; }
+cmd_aws_apply()   { aws_env "${1:-}"; need_tools; tf "envs/$1" init -input=false -backend-config=backend.hcl; tf "envs/$1" apply; }
+cmd_aws_destroy() { aws_env "${1:-}"; need_tools; tf "envs/$1" init -input=false -backend-config=backend.hcl; tf "envs/$1" destroy; }
+
+cmd_aws_deploy() {
+  aws_env "${1:-}"; need_tools
+  local env=$1 tag=${2:-} registry out
+  registry=$(tf bootstrap output -raw registry)
+  if [ -z "$tag" ]; then
+    tag=dev-$(date +%Y%m%d-%H%M%S)
+    tools aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+    build_images "$registry" "$tag"
+  fi
+  out() { tf "envs/$env" output -raw "$1"; }
+  TASKBOARD_ENV=$env play -i ansible/inventory/aws_ec2.yml ansible/site.yml \
+    -e "app_image_tag=$tag" -e "app_registry=$registry" \
+    -e "app_db_host=$(out db_address)" -e "app_db_secret_arn=$(out db_secret_arn)" \
+    -e "ansible_aws_ssm_bucket_name=$(out ansible_bucket)"
+  echo; echo "Open $(out url)"
+}
+
+cmd_help() {
+  cat <<'H'
+Local (free):
+  ./dev check              validate, test and scan all the code
+  ./dev up                 create the local servers
+  ./dev deploy [tag]       build Project 1 and deploy it; with a tag, redeploy that version
+  ./dev cicd-up            start Jenkins and SonarQube
+  ./dev cicd-down [-v]     stop them (-v also deletes their data)
+  ./dev down               delete the local servers and their data
+Tools:
+  ./dev tools              rebuild the toolbox image
+  ./dev tf <dir> <args>    run terraform, e.g. ./dev tf envs/local plan
+  ./dev run <command>      run anything in the toolbox
+AWS (costs money):
+  ./dev aws-plan|aws-apply|aws-destroy <dev|prod>
+  ./dev aws-deploy <dev|prod> [tag]
+H
+}
+
+c=${1:-help}; shift || true
+case $c in
+  tf) need_tools; tf "$@" ;;
+  run) need_tools; tools "$@" ;;
+  tools|up|deploy|check|cicd-up|cicd-down|down|aws-plan|aws-apply|aws-destroy|aws-deploy|help) "cmd_${c//-/_}" "$@" ;;
+  *) cmd_help; exit 1 ;;
+esac

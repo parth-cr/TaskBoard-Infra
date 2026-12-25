@@ -1,0 +1,15 @@
+# Finds the servers by tag, so nobody maintains a list of IPs.
+# TASKBOARD_ENV (dev or prod) and AWS_REGION are set by ./dev.
+plugin: amazon.aws.aws_ec2
+regions:
+  - "{{ lookup('env', 'AWS_REGION') }}"
+filters:
+  tag:Project: taskboard
+  tag:Role: app
+  tag:Environment: "{{ lookup('env', 'TASKBOARD_ENV') }}"
+  instance-state-name: running
+hostnames:
+  - instance-id
+groups:
+  app: true
+  aws: true

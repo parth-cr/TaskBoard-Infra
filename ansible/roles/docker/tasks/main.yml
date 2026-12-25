@@ -1,0 +1,60 @@
+- name: Add Docker's package repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    architectures: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+    signed_by: https://download.docker.com/linux/ubuntu/gpg
+  register: docker_repo
+
+- name: Create the Docker config folder
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+# Written before the install so the daemon's first start already uses it
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: "{{ docker_daemon | to_nice_json }}\n"
+  vars:
+    docker_daemon:
+      log-driver: json-file
+      log-opts: { max-size: 10m, max-file: "3" }
+      live-restore: true
+      insecure-registries: "{{ docker_insecure_registries }}"
+  notify: Restart docker
+
+- name: Refresh the package list for the new repository
+  ansible.builtin.apt:
+    update_cache: true
+  when: docker_repo is changed # noqa: no-handler
+
+- name: Install Docker Engine and Compose
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
+    state: present
+
+- name: Keep Docker running
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Install the ECR login helper
+  ansible.builtin.apt:
+    name: amazon-ecr-credential-helper
+    state: present
+  when: docker_ecr_registry | length > 0
+
+- name: Log in to ECR with the server's IAM role
+  ansible.builtin.copy:
+    dest: /root/.docker/config.json
+    mode: "0600"
+    directory_mode: "0700"
+    content: "{{ {'credHelpers': {docker_ecr_registry: 'ecr-login'}} | to_nice_json }}\n"
+  when: docker_ecr_registry | length > 0

@@ -1,0 +1,7 @@
+app_dir: /opt/taskboard
+app_db_name: taskboard
+app_db_user: taskboard
+# RDS requires TLS; the local lab database does not offer it
+app_db_tls: false
+app_rds_ca_url: https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+# Required, no default: app_image_tag, app_registry, app_db_host, app_db_password

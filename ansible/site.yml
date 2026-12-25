@@ -1,0 +1,27 @@
+# Configure every app server and deploy one version:
+#   ansible-playbook -i inventory/local.generated.yml site.yml -e app_image_tag=<tag>
+# Ansible treats "no servers found" as success; a deployment must not
+- name: Check that there are servers to deploy to
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Stop if the inventory is empty
+      ansible.builtin.assert:
+        that: groups['app'] | default([]) | length > 0
+        fail_msg: No servers found in the inventory.
+
+- name: Configure the servers
+  hosts: app
+  become: "{{ ansible_connection != 'community.docker.docker' }}"
+  roles:
+    - common
+    - docker
+
+- name: Deploy the app
+  hosts: app
+  become: "{{ ansible_connection != 'community.docker.docker' }}"
+  serial: 1 # one server at a time, so the others keep serving traffic
+  max_fail_percentage: 0 # stop at the first failed server
+  roles:
+    - app
