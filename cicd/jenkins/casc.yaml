@@ -20,11 +20,27 @@ credentials:
               scope: GLOBAL
               id: sonar-token
               secret: "${SONAR_TOKEN}"
+          - string:
+              scope: GLOBAL
+              id: slack-webhook
+              secret: "${SLACK_WEBHOOK_URL:-}"
 
 jobs:
   # Reads the Jenkinsfile from the mounted project; restart Jenkins after editing it.
   - script: |
       pipelineJob('taskboard') {
+        parameters {
+          stringParam('APP_REPO', 'https://github.com/parth-cr/TaskBoard.git', 'App source')
+          stringParam('APP_REF', 'main', 'Branch to build')
+        }
+        properties {
+          pipelineTriggers {
+            triggers {
+              // GitHub cannot reach a Jenkins on a laptop, so Jenkins asks GitHub for new commits
+              pollSCM { scmpoll_spec('H/5 * * * *') }
+            }
+          }
+        }
         definition {
           cps {
             script(new File('/src/project-2/Jenkinsfile').text)

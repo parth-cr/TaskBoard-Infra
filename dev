@@ -96,7 +96,7 @@ cmd_check() {
 
 cmd_cicd_up() {
   need_tools
-  bash cicd/setup.sh "$APP_SRC" "$SOCK_GID"
+  bash cicd/setup.sh "$SOCK_GID"
 }
 
 cmd_cicd_down() { docker compose -f cicd/compose.yml --env-file cicd/.env down "$@"; }

@@ -23,6 +23,8 @@ services:
     environment:
       JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?run ./dev cicd-up}
       SONAR_TOKEN: ${SONAR_TOKEN:?run ./dev cicd-up}
+      # Optional: without it, the pipeline skips the Slack message
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
     # Lets Jenkins start build containers. Docker access equals root on the host: lab only.
     group_add: ["${DOCKER_GID:?run ./dev cicd-up}"]
     ports: ["127.0.0.1:8081:8080"]
@@ -30,7 +32,6 @@ services:
       - jenkins-home:/var/jenkins_home
       - /var/run/docker.sock:/var/run/docker.sock
       - ..:/src/project-2:ro
-      - ${APP_SRC:?run ./dev cicd-up}:/src/project-1:ro
     networks: [cicd]
 
 volumes:

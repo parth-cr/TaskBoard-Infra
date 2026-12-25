@@ -55,7 +55,23 @@ Open Ubuntu (WSL) in this folder:
 ```
 
 The first run downloads several GB. Both Jenkins and SonarQube use the user `admin`; the generated passwords are in `cicd/.env`.
-In Jenkins, open **taskboard** and click **Build Now**.
+In Jenkins, open **taskboard** and click **Build with Parameters**.
+
+### Automatic builds
+
+After the first successful run, Jenkins checks the [TaskBoard](https://github.com/parth-cr/TaskBoard) repo every 5 minutes and builds new
+commits on `main` by itself. It builds what is on GitHub, so push first. (`./dev deploy` still builds your local folder.)
+To build a fork, change `APP_REPO` in `cicd/jenkins/casc.yaml`.
+
+### Slack alerts (optional)
+
+Create an [incoming webhook](https://api.slack.com/messaging/webhooks), add it to `cicd/.env`, and run `./dev cicd-up` again:
+
+```
+SLACK_WEBHOOK_URL='https://hooks.slack.com/services/...'
+```
+
+Each run then reports the deployed version, or the stage that failed. Without a webhook, the message is skipped.
 
 **Keep an Ubuntu terminal open while you work.** WSL shuts down when none is open, and all containers stop with it.
 After a restart, run `./dev up` to bring the servers back.
@@ -106,10 +122,10 @@ Jenkins reads the `Jenkinsfile` when it starts, so run `docker restart taskboard
 | DynamoDB table for state locking | S3's own locking (`use_lockfile`) | DynamoDB locking is deprecated in Terraform |
 | OWASP Dependency-Check | Trivy dependency scan | Same job; Dependency-Check needs an API key for usable speed |
 | checkov / tfsec | `trivy config` | tfsec was merged into Trivy |
+| GitHub webhook | Jenkins checks GitHub every 5 minutes | GitHub cannot reach a Jenkins on a laptop |
 | `deploy` over SSH | Docker locally, Systems Manager on AWS | No SSH keys or open port 22 |
 
-**Not done yet:** a GitHub webhook (GitHub cannot reach a Jenkins on your laptop), Slack or email notifications,
-and Terraform plan/apply from GitHub Actions.
+**Not done yet:** Terraform plan/apply from GitHub Actions.
 
 ## AWS version (optional, costs money)
 

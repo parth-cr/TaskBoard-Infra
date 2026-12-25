@@ -3,21 +3,21 @@
 # Safe to run again: existing passwords and tokens in cicd/.env are kept.
 set -euo pipefail
 cd "$(dirname "$0")"
-APP_SRC=$1 DOCKER_GID=$2
+DOCKER_GID=$1
 SONAR=http://localhost:9000
 
 secret() { echo "Aa1!$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)"; }
 
 touch .env && chmod 600 .env
-SONAR_TOKEN= SONAR_ADMIN_PASSWORD= JENKINS_ADMIN_PASSWORD=
+SONAR_TOKEN= SONAR_ADMIN_PASSWORD= JENKINS_ADMIN_PASSWORD= SLACK_WEBHOOK_URL=
 # shellcheck disable=SC1091
 . ./.env
 JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-$(secret)}
 save() {
   printf "%s='%s'\n" JENKINS_ADMIN_PASSWORD "$JENKINS_ADMIN_PASSWORD" SONAR_ADMIN_PASSWORD "$SONAR_ADMIN_PASSWORD" \
-    SONAR_TOKEN "$SONAR_TOKEN" DOCKER_GID "$DOCKER_GID" APP_SRC "$APP_SRC" > .env
+    SONAR_TOKEN "$SONAR_TOKEN" DOCKER_GID "$DOCKER_GID" SLACK_WEBHOOK_URL "$SLACK_WEBHOOK_URL" > .env
 }
-export JENKINS_ADMIN_PASSWORD DOCKER_GID APP_SRC SONAR_TOKEN=${SONAR_TOKEN:-pending}
+export JENKINS_ADMIN_PASSWORD DOCKER_GID SLACK_WEBHOOK_URL SONAR_TOKEN=${SONAR_TOKEN:-pending}
 
 echo ">>> Starting SonarQube (the first start takes a minute or two)"
 docker compose up -d sonarqube
@@ -55,5 +55,6 @@ cat <<M
 Jenkins:   http://localhost:8081   user: admin
 SonarQube: http://localhost:9000   user: admin
 Passwords: cicd/.env (JENKINS_ADMIN_PASSWORD, SONAR_ADMIN_PASSWORD)
-Next: open the "taskboard" job in Jenkins and click Build Now (later runs offer Build with Parameters).
+Next: open the "taskboard" job in Jenkins and click Build with Parameters. After the first successful run,
+Jenkins checks GitHub every 5 minutes and builds new commits by itself.
 M
