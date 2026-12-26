@@ -4,6 +4,8 @@
 > Takes the [TaskBoard](https://github.com/parth-cr/TaskBoard) app from Project 1 and gives it load-balanced servers created by Terraform,
 > configured by Ansible, and deployed by a Jenkins pipeline that stops bad code and vulnerable images.
 
+**Full walkthrough:** the [End-to-End Guide](docs/END_TO_END_GUIDE.md) covers every step with real output, plus the problems hit on the way.
+
 It runs **on your own machine for free**. The AWS version of the infrastructure is in the same project and is optional.
 
 ## Architecture
