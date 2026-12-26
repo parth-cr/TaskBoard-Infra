@@ -2,16 +2,38 @@
 name: taskboard-cicd
 
 services:
+  # SonarQube's built-in database gets corrupted when WSL stops suddenly; PostgreSQL recovers
+  sonar-db:
+    image: postgres:16.4-alpine
+    container_name: taskboard-sonar-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sonar
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD:?run ./dev cicd-up}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sonar", "-d", "sonar"]
+      interval: 5s
+      retries: 12
+    volumes:
+      - sonar-db:/var/lib/postgresql/data
+    networks: [cicd]
+
   sonarqube:
     image: sonarqube:26.12.0.136340-community
     container_name: taskboard-sonarqube
     restart: unless-stopped
+    depends_on:
+      sonar-db: { condition: service_healthy }
     environment:
+      SONAR_JDBC_URL: jdbc:postgresql://sonar-db:5432/sonar
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?run ./dev cicd-up}
       # Lab only: skips a kernel setting that would need sudo
       SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
     ports: ["127.0.0.1:9000:9000"]
     volumes:
-      - sonar-data:/opt/sonarqube/data
+      - sonar-search:/opt/sonarqube/data
       - sonar-extensions:/opt/sonarqube/extensions
     networks: [cicd]
 
@@ -35,7 +57,8 @@ services:
     networks: [cicd]
 
 volumes:
-  sonar-data:
+  sonar-db:
+  sonar-search:
   sonar-extensions:
   jenkins-home:
 

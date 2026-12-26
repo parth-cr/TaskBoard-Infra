@@ -63,6 +63,14 @@ After the first successful run, Jenkins checks the [TaskBoard](https://github.co
 commits on `main` by itself. It builds what is on GitHub, so push first. (`./dev deploy` still builds your local folder.)
 To build a fork, change `APP_REPO` in `cicd/jenkins/casc.yaml`.
 
+### Changing passwords and the token
+
+- **Jenkins password:** change `JENKINS_ADMIN_PASSWORD` in `cicd/.env`. Jenkins resets it from there at every start.
+- **SonarQube password:** change it in SonarQube (My Account → Security), then put the same value in `SONAR_ADMIN_PASSWORD`.
+- **SonarQube token:** revoke it on the same page. The script notices and creates a new one.
+
+Then run `./dev cicd-up`.
+
 ### Slack alerts (optional)
 
 Create an [incoming webhook](https://api.slack.com/messaging/webhooks), add it to `cicd/.env`, and run `./dev cicd-up` again:
@@ -74,6 +82,7 @@ SLACK_WEBHOOK_URL='https://hooks.slack.com/services/...'
 Each run then reports the deployed version, or the stage that failed. Without a webhook, the message is skipped.
 
 **Keep an Ubuntu terminal open while you work.** WSL shuts down when none is open, and all containers stop with it.
+If http://localhost:8081 or :9000 does not answer, open Ubuntu and wait a minute or two: Jenkins and SonarQube start by themselves.
 After a restart, run `./dev up` to bring the servers back.
 
 ```bash

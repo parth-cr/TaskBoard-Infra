@@ -127,6 +127,8 @@ pipeline {
 
         stage('Deploy with Ansible') {
             steps {
+                // After WSL restarts, the server containers sometimes fail to start by themselves
+                sh 'docker ps -aq --filter name=taskboard-app- | xargs -r docker start'
                 dir('src') {
                     script {
                         tool(env.TOOLS_IMAGE, "ansible-playbook -i /src/project-2/ansible/inventory/local.generated.yml /src/project-2/ansible/site.yml -e app_image_tag=${env.IMAGE_TAG}",
